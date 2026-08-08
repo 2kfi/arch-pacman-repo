@@ -1,0 +1,25 @@
+version: '3.8'
+
+services:
+  pacman-cache:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pacman-cache
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - ENABLED_ARCHES=x86_64,aarch64
+      - MIRRORS_X86_64=https://geo.mirror.pkgbuild.com,https://mirror.rackspace.com/archlinux
+      - MIRRORS_AARCH64=http://mirror.archlinuxarm.org,http://launchpad.net/archlinuxarm
+      - DATA_DIR=/app/data
+      - SYNC_CRON=@every 1h
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
