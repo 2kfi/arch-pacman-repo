@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bufio"
 	"os"
 	"strings"
 )
@@ -28,29 +29,84 @@ func Load() *Config {
 		if arch != "" {
 			cfg.EnabledArches[arch] = true
 			
-			// Load mirrors for this arch, e.g., MIRRORS_X86_64
-			envKey := "MIRRORS_" + strings.ToUpper(arch)
-			mirrorsStr := getEnv(envKey, "")
-			if mirrorsStr == "" {
-				// Fallback defaults
+			archUpper := strings.ToUpper(arch)
+			mirrorFile := getEnv("MIRRORLIST_"+archUpper, "")
+			mirrorsStr := getEnv("MIRRORS_"+archUpper, "")
+
+			var mirrorList []string
+
+			// 1. Try reading from mirrorlist file if specified or if file path provided
+			if mirrorFile != "" {
+				mirrorList = parseMirrorlistFile(mirrorFile)
+			} else if mirrorsStr != "" && (strings.HasPrefix(mirrorsStr, "/") || strings.HasPrefix(mirrorsStr, "./")) {
+				mirrorList = parseMirrorlistFile(mirrorsStr)
+			}
+
+			// 2. If no mirrorlist file parsed, treat as comma-separated URLs
+			if len(mirrorList) == 0 && mirrorsStr != "" {
+				for _, m := range strings.Split(mirrorsStr, ",") {
+					mirror := cleanMirrorURL(m)
+					if mirror != "" {
+						mirrorList = append(mirrorList, mirror)
+					}
+				}
+			}
+
+			// 3. Fallback defaults if nothing provided
+			if len(mirrorList) == 0 {
 				if arch == "x86_64" {
-					mirrorsStr = "https://geo.mirror.pkgbuild.com,https://mirror.rackspace.com/archlinux"
+					mirrorList = []string{
+						"https://geo.mirror.pkgbuild.com",
+						"https://mirror.rackspace.com/archlinux",
+					}
 				} else {
-					mirrorsStr = "http://mirror.archlinuxarm.org"
+					mirrorList = []string{
+						"http://mirror.archlinuxarm.org",
+					}
 				}
 			}
-			
-			for _, m := range strings.Split(mirrorsStr, ",") {
-				mirror := strings.TrimSpace(m)
-				if mirror != "" {
-					// Remove trailing slashes
-					cfg.Mirrors[arch] = append(cfg.Mirrors[arch], strings.TrimRight(mirror, "/"))
-				}
-			}
+
+			cfg.Mirrors[arch] = mirrorList
 		}
 	}
 
 	return cfg
+}
+
+func parseMirrorlistFile(filePath string) []string {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+
+	var mirrors []string
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if strings.HasPrefix(line, "#") || line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "Server") {
+			parts := strings.SplitN(line, "=", 2)
+			if len(parts) == 2 {
+				rawURL := strings.TrimSpace(parts[1])
+				clean := cleanMirrorURL(rawURL)
+				if clean != "" {
+					mirrors = append(mirrors, clean)
+				}
+			}
+		}
+	}
+	return mirrors
+}
+
+func cleanMirrorURL(raw string) string {
+	m := strings.TrimSpace(raw)
+	m = strings.ReplaceAll(m, "/$arch/$repo", "")
+	m = strings.ReplaceAll(m, "/$repo/os/$arch", "")
+	m = strings.ReplaceAll(m, "$arch/$repo", "")
+	return strings.TrimRight(m, "/")
 }
 
 func getEnv(key, fallback string) string {
